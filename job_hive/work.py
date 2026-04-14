@@ -12,6 +12,7 @@ from job_hive.utils import get_now
 if TYPE_CHECKING:
     from job_hive.queue import RedisQueue
     from job_hive import Group
+    from job_hive import Pipeline
 
 
 class HiveWork:
@@ -57,7 +58,8 @@ Started work...
                         continue
                     job.query["ended_at"] = get_now()
                     try:
-                        job.query["result"] = str(future.result())
+                        result = future.result()
+                        job.query["result"] = result
                         job.query["status"] = Status.SUCCESS.value
                         self.logger.info(f"Successes job: {job.job_id}")
                         self._queue.ttl(job.job_id, result_ttl)
@@ -117,6 +119,35 @@ Started work...
         with group:
             self._queue.enqueue(*group.jobs)
         return group
+
+    def pipeline_commit(self, pipeline: 'Pipeline'):
+        """
+        Commit a pipeline of jobs to the queue and execute them in order.
+        The result of each job is passed as the first argument to the next job.
+        """
+        with pipeline:
+            if not pipeline.jobs:
+                return None
+            
+            # Execute first job
+            first_job = pipeline.jobs[0]
+            self._queue.enqueue(first_job)
+            completed_job = self.wait(first_job.job_id)
+            if completed_job is None:
+                return None
+            
+            # Execute remaining jobs with previous result as input
+            for i in range(1, len(pipeline.jobs)):
+                current_job = pipeline.jobs[i]
+                # Update job arguments with previous result
+                prev_result = completed_job.result
+                current_job._args = (prev_result,) + current_job._args
+                self._queue.enqueue(current_job)
+                completed_job = self.wait(current_job.job_id)
+                if completed_job is None:
+                    return None
+            
+        return completed_job
 
     def __len__(self) -> int:
         return self._queue.size

@@ -50,6 +50,11 @@ def import_attribute(name: str) -> Callable[..., Any]:
     attribute_name = '.'.join(attribute_bits)
     if hasattr(module, attribute_name):
         return getattr(module, attribute_name)
+    
+    # 处理__main__模块的特殊情况
+    if module.__name__ == '__main__':
+        raise ValueError('Invalid attribute name: %s' % attribute_name)
+    
     # staticmethods
     attribute_name = attribute_bits.pop()
     attribute_owner_name = '.'.join(attribute_bits)
